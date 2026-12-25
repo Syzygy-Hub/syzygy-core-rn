@@ -87,52 +87,38 @@ export class Debouncer {
 /**
  * Throttler that limits execution to at most once per interval.
  *
- * The first call executes immediately. Subsequent calls within the
- * interval are dropped until the interval elapses.
+ * The first call runs immediately. Calls made within the interval are dropped:
+ * they are never queued or run later.
  *
  * @example
  * ```typescript
  * const throttler = new Throttler(1000);
- * window.onScroll(() => throttler.call(() => updatePosition()));
+ * throttler.call(() => submit()); // runs
+ * throttler.call(() => submit()); // dropped
  * ```
  */
 export class Throttler {
-  private intervalMs: number;
-  private scheduler: SchedulerProtocol;
-  private clock: () => number;
-  private pending: CancellableTask | undefined;
-  private lastExecution = 0;
+  private readonly intervalMs: number;
+  private readonly clock: () => number;
+  private lastExecution: number | undefined;
 
-  constructor(intervalMs: number, scheduler?: SchedulerProtocol, clock: () => number = Date.now) {
+  constructor(intervalMs: number, clock: () => number = Date.now) {
     this.intervalMs = intervalMs;
-    this.scheduler = scheduler ?? new DefaultScheduler();
     this.clock = clock;
   }
 
   /**
-   * Execute the action if the interval has elapsed, otherwise schedule it.
+   * Run the action now if the interval has elapsed, otherwise drop it.
    * @param action - The action to throttle.
    */
   call(action: () => void): void {
     const now = this.clock();
-    const elapsed = now - this.lastExecution;
-
-    if (elapsed >= this.intervalMs) {
-      this.lastExecution = now;
-      action();
-    } else if (!this.pending || this.pending.isCancelled) {
-      const remaining = this.intervalMs - elapsed;
-      this.pending = this.scheduler.schedule(remaining, () => {
-        this.lastExecution = this.clock();
-        this.pending = undefined;
-        action();
-      });
+    const last = this.lastExecution;
+    // A clock that moved backwards must not block calls until it catches up.
+    if (last !== undefined && now >= last && now - last < this.intervalMs) {
+      return;
     }
-  }
-
-  /** Cancel any pending throttled action. */
-  cancel(): void {
-    this.pending?.cancel();
-    this.pending = undefined;
+    this.lastExecution = now;
+    action();
   }
 }

@@ -49,4 +49,11 @@ describe('InMemoryFeatureFlagProvider', () => {
       'Type mismatch for feature flag "dark_mode": expected boolean, got string',
     );
   });
+
+  it('a null default accepts a value of any type', () => {
+    const flag: FeatureFlag<string | null> = { key: 'variant', defaultValue: null };
+    const provider = new InMemoryFeatureFlagProvider();
+    provider.setValue(flag, 'b');
+    expect(provider.value(flag)).toBe('b');
+  });
 });

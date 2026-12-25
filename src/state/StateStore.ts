@@ -35,6 +35,8 @@ export class StateStore<S, A> {
   private currentState: S;
   private reducer: StateReducer<S, A>;
   private listeners = new Set<StateListener<S>>();
+  private pendingNotifications: { state: S; listeners: StateListener<S>[] }[] = [];
+  private notifying = false;
   private disposed = false;
 
   constructor(initialState: S, reducer: StateReducer<S, A>) {
@@ -49,6 +51,8 @@ export class StateStore<S, A> {
 
   /**
    * Dispatch an action through the reducer and notify subscribers.
+   * The state updates immediately. A dispatch made from inside a listener is
+   * delivered after the current notification, so every listener sees states in order.
    * @param action - The action to dispatch.
    * @throws Error if the StateStore has been disposed.
    */
@@ -57,8 +61,31 @@ export class StateStore<S, A> {
       throw new Error('StateStore has been disposed');
     }
     this.currentState = this.reducer(this.currentState, action);
-    for (const listener of this.listeners) {
-      listener(this.currentState);
+    this.pendingNotifications.push({ state: this.currentState, listeners: [...this.listeners] });
+    if (!this.notifying) {
+      this.notifyPending();
+    }
+  }
+
+  private notifyPending(): void {
+    const errors: unknown[] = [];
+    this.notifying = true;
+    let next = this.pendingNotifications.shift();
+    while (next) {
+      for (const listener of next.listeners) {
+        if (this.listeners.has(listener)) {
+          try {
+            listener(next.state);
+          } catch (error) {
+            errors.push(error);
+          }
+        }
+      }
+      next = this.pendingNotifications.shift();
+    }
+    this.notifying = false;
+    if (errors.length > 0) {
+      throw errors[0];
     }
   }
 
@@ -92,13 +119,15 @@ export class StateStore<S, A> {
    * @param selector - Function that extracts a derived value from state.
    * @returns An object with a subscribe method for the selected value.
    */
-  select<T>(selector: StateSelector<S, T>): { subscribe(listener: (value: T) => void): Unsubscribe } {
+  select<T>(selector: StateSelector<S, T>): {
+    subscribe(listener: (value: T) => void): Unsubscribe;
+  } {
     return {
       subscribe: (listener: (value: T) => void): Unsubscribe => {
         let previousValue = selector(this.currentState);
         return this.subscribe((state) => {
           const nextValue = selector(state);
-          if (nextValue !== previousValue) {
+          if (!Object.is(nextValue, previousValue)) {
             previousValue = nextValue;
             listener(nextValue);
           }

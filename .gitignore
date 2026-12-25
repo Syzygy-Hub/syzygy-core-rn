@@ -150,3 +150,11 @@ vite.config.ts.timestamp-*
 # Lint config (fetched from org CI — not committed)
 .eslintrc.json
 .prettierrc
+
+# Editor, platform and build output
+.idea/
+local.properties
+.swiftpm/
+xcuserdata/
+build/
+.gradle/

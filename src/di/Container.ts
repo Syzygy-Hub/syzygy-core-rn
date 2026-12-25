@@ -1,47 +1,65 @@
 /**
  * Dependency Injection Container
  *
- * Thread-safe dependency injection container with singleton, transient, and scoped lifetimes.
- * Supports hierarchical containers with circular dependency detection.
+ * Hierarchical container with singleton, transient, and scoped lifetimes and
+ * circular dependency detection.
  */
 
 /** Lifetime strategy for registered dependencies. */
 export enum Lifetime {
-  /** A single instance is created and shared across all resolutions. */
+  /** One instance, resolved with the container that registered it. */
   Singleton = 'singleton',
   /** A new instance is created on every resolution. */
   Transient = 'transient',
-  /** A single instance per child scope; parent scope creates a new one per child. */
+  /** One instance per container that resolves it (parent and each child get their own). */
   Scoped = 'scoped',
 }
 
-interface Registration<T> {
-  lifetime: Lifetime;
-  factory: (container: Container) => T;
-  singletonInstance?: T;
+interface CachedInstance {
+  readonly value: unknown;
+}
+
+interface Registration {
+  readonly lifetime: Lifetime;
+  readonly factory: (container: Container) => unknown;
+  singleton?: CachedInstance;
+}
+
+/** Factories currently running, outermost first. Factories are synchronous calls. */
+const resolutionChain: { registration: Registration; container: Container }[] = [];
+
+function isThenable(value: unknown): value is PromiseLike<unknown> {
+  return typeof (value as PromiseLike<unknown> | null | undefined)?.then === 'function';
 }
 
 /**
  * Hierarchical dependency injection container.
  *
- * **Scoped lifetime and parent containers**: When a child container resolves a
- * `Scoped` dependency that is registered on its parent, the factory is invoked
- * and the resulting instance is cached in the **child** container's scoped store
- * (not the parent's). Each child therefore gets its own independent scoped
- * instance. Subsequent resolutions of the same key within the same child return
- * the cached value.
+ * - **Singleton**: one instance. The factory receives the container that
+ *   registered it, so child overrides never leak into a shared instance.
+ * - **Scoped**: one instance per resolving container.
+ * - **Transient**: a new instance every time.
+ *
+ * Registering a key again replaces the registration and drops its cached instance.
+ *
+ * A factory may return a promise: singleton and scoped lifetimes cache the
+ * promise, so concurrent resolves share one creation, and a rejected promise is
+ * evicted so the next resolve retries. Circular dependencies are detected while
+ * factories run synchronously; a cycle entered after an `await` is not detected.
  *
  * @example
  * ```typescript
  * const container = new Container();
- * container.register('logger', Lifetime.Singleton, () => new ConsoleLogger());
- * const logger = container.resolve<ConsoleLogger>('logger');
+ * container.register('greeting', Lifetime.Singleton, () => 'hello');
+ * const greeting = container.resolve<string>('greeting');
  * ```
  */
 export class Container {
-  private registrations = new Map<string, Registration<unknown>>();
-  private scopedInstances = new Map<string, unknown>();
-  private resolving = new Set<string>();
+  private registrations = new Map<string, Registration>();
+  private scopedInstances = new Map<
+    string,
+    { registration: Registration; instance: CachedInstance }
+  >();
   private parent?: Container;
   private disposed = false;
 
@@ -58,10 +76,9 @@ export class Container {
    * @throws Error if the Container has been disposed.
    */
   register<T>(key: string, lifetime: Lifetime, factory: (container: Container) => T): void {
-    if (this.disposed) {
-      throw new Error('Container has been disposed');
-    }
-    this.registrations.set(key, { lifetime, factory } as Registration<unknown>);
+    this.assertUsable();
+    this.registrations.set(key, { lifetime, factory });
+    this.scopedInstances.delete(key);
   }
 
   /**
@@ -71,42 +88,41 @@ export class Container {
    * @throws Error if the key is not registered, a circular dependency is detected, or the Container has been disposed.
    */
   resolve<T>(key: string): T {
-    if (this.disposed) {
-      throw new Error('Container has been disposed');
+    this.assertUsable();
+    const found = this.findRegistration(key);
+    if (!found) {
+      throw new Error(`No registration found for key: ${key}`);
     }
-    if (this.resolving.has(key)) {
+    const { registration, owner } = found;
+    const { lifetime } = registration;
+
+    if (lifetime === Lifetime.Singleton && registration.singleton) {
+      return registration.singleton.value as T;
+    }
+    if (lifetime === Lifetime.Scoped) {
+      const scoped = this.scopedInstances.get(key);
+      if (scoped?.registration === registration) {
+        return scoped.instance.value as T;
+      }
+    }
+
+    const target = lifetime === Lifetime.Singleton ? owner : this;
+    if (resolutionChain.some((r) => r.registration === registration && r.container === target)) {
       throw new Error(`Circular dependency detected for key: ${key}`);
     }
 
-    const registration = this.registrations.get(key) ?? this.parent?.findRegistration(key);
-    if (!registration) {
-      throw new Error(`No registration found for key: ${key}`);
+    let value: unknown;
+    resolutionChain.push({ registration, container: target });
+    try {
+      value = registration.factory(target);
+    } finally {
+      resolutionChain.pop();
     }
 
-    this.resolving.add(key);
-    try {
-      switch (registration.lifetime) {
-        case Lifetime.Singleton: {
-          if (registration.singletonInstance === undefined) {
-            registration.singletonInstance = registration.factory(this);
-          }
-          return registration.singletonInstance as T;
-        }
-        case Lifetime.Transient: {
-          return registration.factory(this) as T;
-        }
-        case Lifetime.Scoped: {
-          if (this.scopedInstances.has(key)) {
-            return this.scopedInstances.get(key) as T;
-          }
-          const instance = registration.factory(this);
-          this.scopedInstances.set(key, instance);
-          return instance as T;
-        }
-      }
-    } finally {
-      this.resolving.delete(key);
+    if (lifetime !== Lifetime.Transient) {
+      this.cache(key, registration, value);
     }
+    return value as T;
   }
 
   /**
@@ -118,30 +134,52 @@ export class Container {
   }
 
   /**
-   * Reset all registrations, singleton caches, and scoped instance caches.
+   * Drop all registrations and cached instances of this container.
    * The container remains usable after this call.
    */
   resetRegistrations(): void {
-    for (const reg of this.registrations.values()) {
-      reg.singletonInstance = undefined;
-    }
     this.registrations.clear();
     this.scopedInstances.clear();
   }
 
   /**
-   * Dispose the container: clear all registrations and scoped instances,
+   * Dispose the container: drop all registrations and cached instances,
    * then mark disposed so further resolve/register throws.
    */
   dispose(): void {
-    this.registrations.clear();
-    this.scopedInstances.clear();
-    this.resolving.clear();
+    this.resetRegistrations();
     this.disposed = true;
   }
 
-  /** @internal Find a registration in this container or its parent chain. */
-  private findRegistration(key: string): Registration<unknown> | undefined {
-    return this.registrations.get(key) ?? this.parent?.findRegistration(key);
+  private assertUsable(): void {
+    if (this.disposed) {
+      throw new Error('Container has been disposed');
+    }
+  }
+
+  private cache(key: string, registration: Registration, value: unknown): void {
+    const instance: CachedInstance = { value };
+    if (registration.lifetime === Lifetime.Singleton) {
+      registration.singleton = instance;
+    } else {
+      this.scopedInstances.set(key, { registration, instance });
+    }
+    if (isThenable(value)) {
+      value.then(undefined, () => {
+        if (registration.singleton === instance) {
+          registration.singleton = undefined;
+        }
+        if (this.scopedInstances.get(key)?.instance === instance) {
+          this.scopedInstances.delete(key);
+        }
+      });
+    }
+  }
+
+  private findRegistration(
+    key: string,
+  ): { registration: Registration; owner: Container } | undefined {
+    const registration = this.registrations.get(key);
+    return registration ? { registration, owner: this } : this.parent?.findRegistration(key);
   }
 }

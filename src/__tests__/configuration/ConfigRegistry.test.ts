@@ -46,10 +46,31 @@ describe('ConfigRegistry', () => {
     const config = new ConfigRegistry(SyzygyEnvironment.debug);
     const envMap = new Map<string, unknown>([['apiUrl', true]]);
     (config as unknown as { envValues: Map<string, Map<string, unknown>> }).envValues.set(
-      SyzygyEnvironment.debug, envMap,
+      SyzygyEnvironment.debug,
+      envMap,
     );
     expect(() => config.get(apiUrl)).toThrow(
       'Type mismatch for config key "apiUrl": expected string, got boolean',
     );
+  });
+
+  it('defaults to the production environment', () => {
+    expect(new ConfigRegistry().environment).toBe(SyzygyEnvironment.production);
+  });
+
+  it.each([null, undefined])('a %s default accepts a value of any type', (defaultValue) => {
+    const key: ConfigKey<unknown> = { name: 'any', defaultValue };
+    const config = new ConfigRegistry();
+    config.set(key, 'text');
+    expect(config.get(key)).toBe('text');
+    config.set(key, 7);
+    expect(config.get(key)).toBe(7);
+  });
+
+  it('distinguishes arrays from objects', () => {
+    const key: ConfigKey<unknown> = { name: 'list', defaultValue: [] };
+    const config = new ConfigRegistry();
+    config.set(key, {});
+    expect(() => config.get(key)).toThrow('expected array, got object');
   });
 });

@@ -2,6 +2,8 @@
  * Feature flag system with typed flags and override support.
  */
 
+import { assertSameType } from '../internal/assertSameType';
+
 /** A typed feature flag definition. */
 export interface FeatureFlag<T> {
   /** Unique key for this flag. */
@@ -39,27 +41,16 @@ export class InMemoryFeatureFlagProvider implements FeatureFlagProvider {
    * Get the current value of a feature flag.
    * Resolution order: override > base value > default.
    * @throws Error if a stored value's type does not match the flag's default value type.
+   * A null or undefined default accepts any type.
    */
   value<T>(flag: FeatureFlag<T>): T {
-    if (this.overrides.has(flag.key)) {
-      const stored = this.overrides.get(flag.key);
-      if (typeof stored !== typeof flag.defaultValue) {
-        throw new Error(
-          `Type mismatch for feature flag "${flag.key}": expected ${typeof flag.defaultValue}, got ${typeof stored}`,
-        );
-      }
-      return stored as T;
+    const source = this.overrides.has(flag.key) ? this.overrides : this.values;
+    if (!source.has(flag.key)) {
+      return flag.defaultValue;
     }
-    if (this.values.has(flag.key)) {
-      const stored = this.values.get(flag.key);
-      if (typeof stored !== typeof flag.defaultValue) {
-        throw new Error(
-          `Type mismatch for feature flag "${flag.key}": expected ${typeof flag.defaultValue}, got ${typeof stored}`,
-        );
-      }
-      return stored as T;
-    }
-    return flag.defaultValue;
+    const stored = source.get(flag.key);
+    assertSameType(`feature flag "${flag.key}"`, stored, flag.defaultValue);
+    return stored as T;
   }
 
   /**
