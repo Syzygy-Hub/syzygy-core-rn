@@ -1,13 +1,19 @@
 import { StateStore } from '../../state/StateStore';
 
-interface CounterState { count: number; label: string }
+interface CounterState {
+  count: number;
+  label: string;
+}
 type CounterAction = { type: 'inc' } | { type: 'dec' } | { type: 'setLabel'; label: string };
 
 const reducer = (state: CounterState, action: CounterAction): CounterState => {
   switch (action.type) {
-    case 'inc': return { ...state, count: state.count + 1 };
-    case 'dec': return { ...state, count: state.count - 1 };
-    case 'setLabel': return { ...state, label: action.label };
+    case 'inc':
+      return { ...state, count: state.count + 1 };
+    case 'dec':
+      return { ...state, count: state.count - 1 };
+    case 'setLabel':
+      return { ...state, label: action.label };
   }
 };
 
@@ -60,12 +66,43 @@ describe('StateStore', () => {
     expect(() => store.subscribe(() => {})).toThrow('StateStore has been disposed');
   });
 
-  it('dispose() should clear existing subscriptions', () => {
+  it('dispose() during a notification stops further delivery', () => {
     const store = new StateStore({ count: 0, label: '' }, reducer);
-    const counts: number[] = [];
-    store.subscribe((s) => counts.push(s.count));
-    store.dispose();
-    // Listeners cleared — no further notifications even if we bypass disposed check
-    expect(counts).toHaveLength(0);
+    const listener = jest.fn();
+    store.subscribe(() => store.dispose());
+    store.subscribe(listener);
+    store.dispatch({ type: 'inc' });
+    expect(listener).not.toHaveBeenCalled();
+  });
+
+  it('delivers states in order when a listener dispatches', () => {
+    const store = new StateStore({ count: 0, label: '' }, reducer);
+    const seen: number[] = [];
+    store.subscribe((s) => {
+      if (s.count === 1) store.dispatch({ type: 'inc' });
+    });
+    store.subscribe((s) => seen.push(s.count));
+    store.dispatch({ type: 'inc' });
+    expect(seen).toEqual([1, 2]);
+  });
+
+  it('keeps notifying after a listener throws, then rethrows', () => {
+    const store = new StateStore({ count: 0, label: '' }, reducer);
+    const listener = jest.fn();
+    store.subscribe(() => {
+      throw new Error('listener failed');
+    });
+    store.subscribe(listener);
+    expect(() => store.dispatch({ type: 'inc' })).toThrow('listener failed');
+    expect(() => store.dispatch({ type: 'inc' })).toThrow('listener failed');
+    expect(listener).toHaveBeenCalledTimes(2);
+  });
+
+  it('select() does not emit an unchanged NaN value', () => {
+    const store = new StateStore({ count: 0, label: '' }, reducer);
+    const listener = jest.fn();
+    store.select(() => NaN).subscribe(listener);
+    store.dispatch({ type: 'inc' });
+    expect(listener).not.toHaveBeenCalled();
   });
 });

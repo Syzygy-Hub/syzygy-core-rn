@@ -4,6 +4,7 @@
  */
 
 import { SyzygyEnvironment } from 'syzygy-foundation-rn';
+import { assertSameType } from '../internal/assertSameType';
 
 export { SyzygyEnvironment };
 
@@ -17,6 +18,7 @@ export interface ConfigKey<T> {
 
 /**
  * Configuration registry that supports per-environment values.
+ * The default environment is production.
  *
  * Values set with {@link set} apply to all environments.
  * Values set with {@link setForEnvironment} apply only to that environment
@@ -36,7 +38,7 @@ export class ConfigRegistry {
   private globalValues = new Map<string, unknown>();
   private envValues = new Map<string, Map<string, unknown>>();
 
-  constructor(initialEnvironment: SyzygyEnvironment = SyzygyEnvironment.debug) {
+  constructor(initialEnvironment: SyzygyEnvironment = SyzygyEnvironment.production) {
     this.currentEnvironment = initialEnvironment;
   }
 
@@ -49,28 +51,17 @@ export class ConfigRegistry {
    * Get the value for a config key.
    * Resolution: environment-specific > global > default.
    * @throws Error if a stored value's type does not match the key's default value type.
+   * A null or undefined default accepts any type.
    */
   get<T>(key: ConfigKey<T>): T {
     const envMap = this.envValues.get(this.currentEnvironment);
-    if (envMap?.has(key.name)) {
-      const stored = envMap.get(key.name);
-      if (typeof stored !== typeof key.defaultValue) {
-        throw new Error(
-          `Type mismatch for config key "${key.name}": expected ${typeof key.defaultValue}, got ${typeof stored}`,
-        );
-      }
-      return stored as T;
+    const source = envMap?.has(key.name) ? envMap : this.globalValues;
+    if (!source.has(key.name)) {
+      return key.defaultValue;
     }
-    if (this.globalValues.has(key.name)) {
-      const stored = this.globalValues.get(key.name);
-      if (typeof stored !== typeof key.defaultValue) {
-        throw new Error(
-          `Type mismatch for config key "${key.name}": expected ${typeof key.defaultValue}, got ${typeof stored}`,
-        );
-      }
-      return stored as T;
-    }
-    return key.defaultValue;
+    const stored = source.get(key.name);
+    assertSameType(`config key "${key.name}"`, stored, key.defaultValue);
+    return stored as T;
   }
 
   /**

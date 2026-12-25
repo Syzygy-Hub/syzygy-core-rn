@@ -48,83 +48,46 @@ describe('Debouncer', () => {
   });
 
   // New: cancel with no pending action should not throw
-  it('should not throw when cancel() is called with no pending action', () => {
+  it('runs later calls normally after cancel() with nothing pending', () => {
     const debouncer = new Debouncer(100);
-    expect(() => debouncer.cancel()).not.toThrow();
+    const fn = jest.fn();
+    debouncer.cancel();
+    debouncer.call(fn);
+    jest.advanceTimersByTime(100);
+    expect(fn).toHaveBeenCalledTimes(1);
   });
 });
 
 describe('Throttler', () => {
-  beforeEach(() => jest.useFakeTimers());
-  afterEach(() => jest.useRealTimers());
-
-  it('should execute first call immediately and throttle subsequent', () => {
+  it('drops calls within the interval and never runs them later', () => {
+    jest.useFakeTimers();
     const throttler = new Throttler(100);
     const fn = jest.fn();
-    throttler.call(fn); // immediate
-    throttler.call(fn); // scheduled
-    throttler.call(fn); // ignored (pending exists)
+    throttler.call(fn);
+    throttler.call(fn);
+    throttler.call(fn);
+    jest.advanceTimersByTime(1000);
     expect(fn).toHaveBeenCalledTimes(1);
-    jest.advanceTimersByTime(100);
-    expect(fn).toHaveBeenCalledTimes(2);
+    jest.useRealTimers();
   });
 
-  it('should use injected clock for deterministic interval verification', () => {
-    // FIX 9 — injected fake clock
-    // Start at 1000 so that elapsed (1000 - 0) >= intervalMs (100), allowing the first call to fire immediately
-    let fakeNow = 1000;
-    const fakeClock = (): number => fakeNow;
-    const scheduler = new DefaultScheduler();
-    const throttler = new Throttler(100, scheduler, fakeClock);
-    const fn = jest.fn();
-
-    // First call at t=1000: elapsed >> interval, executes immediately
-    throttler.call(fn);
-    expect(fn).toHaveBeenCalledTimes(1);
-
-    // Second call at t=1050: within interval, should be scheduled for remaining 50ms
-    fakeNow = 1050;
-    throttler.call(fn);
-    expect(fn).toHaveBeenCalledTimes(1);
-
-    // Advance timers by 50ms: scheduled action fires
-    jest.advanceTimersByTime(50);
-    expect(fn).toHaveBeenCalledTimes(2);
+  it('runs again once the interval has passed, without dropped calls extending it', () => {
+    let now = 0;
+    const throttler = new Throttler(100, () => now);
+    const ran: number[] = [];
+    for (now of [0, 50, 99, 100, 150, 200]) {
+      throttler.call(() => ran.push(now));
+    }
+    expect(ran).toEqual([0, 100, 200]);
   });
 
-  it('should allow execution again after cooldown period', () => {
-    // FIX 9 — post-cooldown execution test
-    let fakeNow = 1000;
-    const fakeClock = (): number => fakeNow;
-    const scheduler = new DefaultScheduler();
-    const throttler = new Throttler(100, scheduler, fakeClock);
+  it('runs when the clock moves backwards', () => {
+    let now = 5000;
+    const throttler = new Throttler(100, () => now);
     const fn = jest.fn();
-
-    // First call at t=1000: interval has elapsed (1000 - 0 >= 100), executes immediately
     throttler.call(fn);
-    expect(fn).toHaveBeenCalledTimes(1);
-
-    // Advance fake clock past the interval from last execution
-    fakeNow = 1100;
-
-    // Second call at t=1100: interval has elapsed (1100 - 1000 = 100 >= 100), executes immediately
+    now = 10;
     throttler.call(fn);
     expect(fn).toHaveBeenCalledTimes(2);
-  });
-
-  // New: second call within cooldown interval should not execute immediately
-  it('should not execute second call immediately when within cooldown interval', () => {
-    let fakeNow = 1000;
-    const fakeClock = (): number => fakeNow;
-    const scheduler = new DefaultScheduler();
-    const throttler = new Throttler(200, scheduler, fakeClock);
-    const fn = jest.fn();
-
-    throttler.call(fn); // first call fires immediately at t=1000
-    expect(fn).toHaveBeenCalledTimes(1);
-
-    fakeNow = 1050; // only 50ms elapsed, cooldown is 200ms
-    throttler.call(fn); // within cooldown — should NOT execute synchronously
-    expect(fn).toHaveBeenCalledTimes(1); // still just 1 call
   });
 });

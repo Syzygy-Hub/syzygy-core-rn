@@ -17,7 +17,7 @@ export enum ValidationMode {
 
 /** Validates that a string value is present and non-empty. */
 export class RequiredValidator implements ValidationRule<string | null | undefined> {
-  /** Validate that the value is not null, undefined, or empty. */
+  /** Validate that the value is not null, undefined, or blank. */
   validate(value: string | null | undefined): ValidationResult {
     if (value === null || value === undefined || value.trim().length === 0) {
       return ValidationResult.invalid(['Value is required']);
@@ -26,7 +26,12 @@ export class RequiredValidator implements ValidationRule<string | null | undefin
   }
 }
 
-/** Validates that a string meets a minimum length. */
+/** Number of Unicode code points in a string. */
+function codePointLength(value: string): number {
+  return [...value].length;
+}
+
+/** Validates that a string meets a minimum length, counted in Unicode code points. */
 export class MinLengthValidator implements ValidationRule<string> {
   private readonly min: number;
 
@@ -36,14 +41,14 @@ export class MinLengthValidator implements ValidationRule<string> {
 
   /** Validate that the string length is at least the minimum. */
   validate(value: string): ValidationResult {
-    if (value.length < this.min) {
+    if (codePointLength(value) < this.min) {
       return ValidationResult.invalid([`Must be at least ${this.min} characters`]);
     }
     return ValidationResult.valid();
   }
 }
 
-/** Validates that a string does not exceed a maximum length. */
+/** Validates that a string does not exceed a maximum length, counted in Unicode code points. */
 export class MaxLengthValidator implements ValidationRule<string> {
   private readonly max: number;
 
@@ -53,7 +58,7 @@ export class MaxLengthValidator implements ValidationRule<string> {
 
   /** Validate that the string length does not exceed the maximum. */
   validate(value: string): ValidationResult {
-    if (value.length > this.max) {
+    if (codePointLength(value) > this.max) {
       return ValidationResult.invalid([`Must be at most ${this.max} characters`]);
     }
     return ValidationResult.valid();
@@ -61,35 +66,33 @@ export class MaxLengthValidator implements ValidationRule<string> {
 }
 
 /**
- * Validates that a string is a well-formed email address.
+ * Validates that a string is a well-formed email address of at most 254 characters.
  *
- * Uses a well-formed heuristic pattern. Not RFC 5321 compliant. Accepts most real-world email addresses.
- * When `strict` is true, applies RFC 5321 constraints: local part max 64 chars, total max 255 chars,
- * no consecutive dots, and local part cannot start or end with a dot.
+ * Uses a heuristic pattern, not full RFC 5321 parsing.
+ * When `strict` is true, the local part is also limited to 64 characters, must
+ * not start or end with a dot, and the address must not contain consecutive dots.
  */
 export class EmailValidator implements ValidationRule<string> {
-  private readonly pattern = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+  private static readonly maxLength = 254;
+  private static readonly pattern = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
   private readonly strict: boolean;
 
   constructor(strict: boolean = false) {
     this.strict = strict;
   }
 
-  /** Validate that the string matches a basic email pattern. */
+  /** Validate that the string is an email address. */
   validate(value: string): ValidationResult {
-    if (!this.pattern.test(value)) {
+    // Length is checked first so the pattern only ever sees short input.
+    if (codePointLength(value) > EmailValidator.maxLength || !EmailValidator.pattern.test(value)) {
       return ValidationResult.invalid(['Invalid email address']);
     }
     if (this.strict) {
-      const atIndex = value.indexOf('@');
-      const local = value.substring(0, atIndex);
-      if (local.length > 64) {
+      const local = value.substring(0, value.indexOf('@'));
+      if (codePointLength(local) > 64) {
         return ValidationResult.invalid(['Local part must be at most 64 characters']);
       }
-      if (value.length > 255) {
-        return ValidationResult.invalid(['Email address must be at most 255 characters']);
-      }
-      if (/\.\./.test(value)) {
+      if (value.includes('..')) {
         return ValidationResult.invalid(['Email address must not contain consecutive dots']);
       }
       if (local.startsWith('.') || local.endsWith('.')) {
@@ -100,19 +103,39 @@ export class EmailValidator implements ValidationRule<string> {
   }
 }
 
-/** Validates that a string matches a regular expression. */
+/**
+ * Compile a pattern that must match the whole value, without the stateful
+ * `g`/`y` flags or line-anchoring `m`. Returns undefined for an invalid pattern.
+ */
+function compileFullMatch(pattern: RegExp | string): RegExp | undefined {
+  try {
+    const regex = typeof pattern === 'string' ? new RegExp(pattern) : pattern;
+    return new RegExp(`^(?:${regex.source})$`, regex.flags.replace(/[gmy]/g, ''));
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * Validates that a whole string matches a regular expression.
+ * An invalid pattern string makes every value invalid instead of throwing.
+ * Matching time depends on the pattern you supply.
+ */
 export class RegexValidator implements ValidationRule<string> {
-  private readonly pattern: RegExp;
+  private readonly pattern: RegExp | undefined;
   private readonly errorMessage: string;
 
-  constructor(pattern: RegExp, errorMessage: string = 'Value does not match the required pattern') {
-    this.pattern = pattern;
+  constructor(
+    pattern: RegExp | string,
+    errorMessage: string = 'Value does not match the required pattern',
+  ) {
+    this.pattern = compileFullMatch(pattern);
     this.errorMessage = errorMessage;
   }
 
-  /** Validate that the string matches the pattern. */
+  /** Validate that the whole string matches the pattern. */
   validate(value: string): ValidationResult {
-    if (!this.pattern.test(value)) {
+    if (!this.pattern?.test(value)) {
       return ValidationResult.invalid([this.errorMessage]);
     }
     return ValidationResult.valid();

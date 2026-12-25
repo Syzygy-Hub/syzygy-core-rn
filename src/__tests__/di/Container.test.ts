@@ -76,7 +76,112 @@ describe('DI Container', () => {
   it('dispose() should prevent further register', () => {
     const container = new Container();
     container.dispose();
-    expect(() => container.register('key', Lifetime.Singleton, () => 42)).toThrow('Container has been disposed');
+    expect(() => container.register('key', Lifetime.Singleton, () => 42)).toThrow(
+      'Container has been disposed',
+    );
+  });
+
+  it('concurrent resolves of an async singleton share one instance', async () => {
+    const container = new Container();
+    let count = 0;
+    container.register('db', Lifetime.Singleton, async () => {
+      await Promise.resolve();
+      return { id: ++count };
+    });
+    const [a, b] = await Promise.all([
+      container.resolve<Promise<object>>('db'),
+      container.resolve<Promise<object>>('db'),
+    ]);
+    expect(a).toBe(b);
+    expect(count).toBe(1);
+  });
+
+  it.each([Lifetime.Singleton, Lifetime.Scoped])(
+    'does not keep a rejected %s promise',
+    async (lifetime) => {
+      const container = new Container();
+      let attempts = 0;
+      container.register('flaky', lifetime, async () => {
+        if (++attempts === 1) throw new Error('first attempt fails');
+        return attempts;
+      });
+      await expect(container.resolve('flaky')).rejects.toThrow('first attempt fails');
+      await expect(container.resolve('flaky')).resolves.toBe(2);
+    },
+  );
+
+  it('recovers after a factory throws', () => {
+    const container = new Container();
+    let attempts = 0;
+    container.register('flaky', Lifetime.Singleton, () => {
+      if (++attempts === 1) throw new Error('nope');
+      return attempts;
+    });
+    expect(() => container.resolve('flaky')).toThrow('nope');
+    expect(container.resolve('flaky')).toBe(2);
+  });
+
+  it('caches an undefined singleton once', () => {
+    const container = new Container();
+    const factory = jest.fn(() => undefined);
+    container.register('none', Lifetime.Singleton, factory);
+    container.resolve('none');
+    container.resolve('none');
+    expect(factory).toHaveBeenCalledTimes(1);
+  });
+
+  it('detects a real cycle through a child container', () => {
+    const parent = new Container();
+    parent.register('a', Lifetime.Scoped, (c) => c.resolve('b'));
+    parent.register('b', Lifetime.Singleton, (c) => c.resolve('b'));
+    expect(() => parent.createChildContainer().resolve('a')).toThrow('Circular dependency');
+  });
+
+  it('does not report a cycle for the same key in a different container', () => {
+    const parent = new Container();
+    parent.register('n', Lifetime.Transient, (c) =>
+      c === parent ? 'root' : `child of ${parent.resolve<string>('n')}`,
+    );
+    expect(parent.createChildContainer().resolve('n')).toBe('child of root');
+  });
+
+  it('resolves a singleton with the container that registered it', () => {
+    const parent = new Container();
+    parent.register('name', Lifetime.Singleton, () => 'parent');
+    parent.register('service', Lifetime.Singleton, (c) => c.resolve<string>('name'));
+    const child = parent.createChildContainer();
+    child.register('name', Lifetime.Singleton, () => 'child');
+    expect(child.resolve('service')).toBe('parent');
+    expect(parent.resolve('service')).toBe('parent');
+  });
+
+  it('gives the parent and each child their own scoped instance', () => {
+    const parent = new Container();
+    parent.register('dep', Lifetime.Scoped, () => ({}));
+    const child = parent.createChildContainer();
+    expect(child.resolve('dep')).not.toBe(parent.resolve('dep'));
+    expect(parent.resolve('dep')).toBe(parent.resolve('dep'));
+  });
+
+  it.each([Lifetime.Singleton, Lifetime.Scoped])(
+    're-registering a %s key replaces the cached instance, also for children',
+    (lifetime) => {
+      const parent = new Container();
+      const child = parent.createChildContainer();
+      parent.register('k', lifetime, () => 1);
+      expect([parent.resolve('k'), child.resolve('k')]).toEqual([1, 1]);
+      parent.register('k', lifetime, () => 2);
+      expect([parent.resolve('k'), child.resolve('k')]).toEqual([2, 2]);
+    },
+  );
+
+  it('a disposed parent no longer serves its children', () => {
+    const parent = new Container();
+    parent.register('k', Lifetime.Singleton, () => 1);
+    const child = parent.createChildContainer();
+    child.resolve('k');
+    parent.dispose();
+    expect(() => child.resolve('k')).toThrow('No registration found');
   });
 
   it('resetRegistrations removes all registrations', () => {

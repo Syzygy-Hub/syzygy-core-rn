@@ -116,18 +116,37 @@ interface DeepLinkEntry {
   routeFactory: (params: Record<string, string>) => Route;
 }
 
+/** Options for {@link DeepLinkParser}. */
+export interface DeepLinkParserOptions {
+  /** Custom-scheme hosts to leave out of the path (http/https hosts are always dropped). */
+  readonly ignoredHosts?: readonly string[];
+}
+
+const URL_WITH_AUTHORITY = /^([a-z][a-z0-9+.-]*):\/\/([^/]*)(.*)$/i;
+
 /**
  * Deep link URL parser that matches patterns and extracts parameters.
  *
+ * - With a custom scheme the host is the first path segment:
+ *   `myapp://host/user/42` matches `/host/user/:id`, unless `host` is ignored.
+ * - With http and https the host is dropped.
+ * - Query, fragment and empty segments (such as a trailing slash) are dropped.
+ * - Each segment is percent-decoded after splitting.
+ *
  * @example
  * ```typescript
- * const parser = new DeepLinkParser();
+ * const parser = new DeepLinkParser({ ignoredHosts: ['app'] });
  * parser.register('/user/:id', (params) => ({ path: '/user', parameters: params }));
- * const route = parser.parse('myapp://user/42'); // { path: '/user', parameters: { id: '42' } }
+ * parser.parse('myapp://app/user/42'); // { path: '/user', parameters: { id: '42' } }
  * ```
  */
 export class DeepLinkParser {
   private entries: DeepLinkEntry[] = [];
+  private readonly ignoredHosts: ReadonlySet<string>;
+
+  constructor(options: DeepLinkParserOptions = {}) {
+    this.ignoredHosts = new Set(options.ignoredHosts);
+  }
 
   /**
    * Register a URL pattern with parameter placeholders (e.g. "/user/:id").
@@ -135,32 +154,15 @@ export class DeepLinkParser {
    * @param routeFactory - Factory that creates a Route from extracted parameters.
    */
   register(pattern: string, routeFactory: (params: Record<string, string>) => Route): void {
-    const segments = pattern.split('/').filter((s) => s.length > 0);
-    this.entries.push({ segments, routeFactory });
+    this.entries.push({ segments: splitPath(pattern), routeFactory });
   }
 
   /**
    * Parse a URL and return a matching route, or undefined if no pattern matches.
-   * @param url - The URL to parse (e.g. "myapp://user/42" or "/user/42").
+   * @param url - The URL to parse (e.g. "myapp://host/user/42" or "/user/42").
    */
   parse(url: string): Route | undefined {
-    let path = url;
-    const schemeIndex = url.indexOf('://');
-    if (schemeIndex >= 0) {
-      path = url.substring(schemeIndex + 3);
-    }
-
-    // Strip fragment (#...) first, then query string (?...)
-    const fragmentIndex = path.indexOf('#');
-    if (fragmentIndex >= 0) {
-      path = path.substring(0, fragmentIndex);
-    }
-    const queryIndex = path.indexOf('?');
-    if (queryIndex >= 0) {
-      path = path.substring(0, queryIndex);
-    }
-
-    const urlSegments = path.split('/').filter((s) => s.length > 0);
+    const urlSegments = this.segmentsOf(url);
 
     for (const entry of this.entries) {
       if (entry.segments.length !== urlSegments.length) {
@@ -181,5 +183,34 @@ export class DeepLinkParser {
       }
     }
     return undefined;
+  }
+
+  private segmentsOf(url: string): string[] {
+    const withoutQuery = url.split(/[?#]/, 1)[0];
+    const match = URL_WITH_AUTHORITY.exec(withoutQuery);
+    if (!match) {
+      return splitPath(withoutQuery).map(decodeSegment);
+    }
+    const [, scheme, authority, path] = match;
+    const segments = splitPath(path).map(decodeSegment);
+    const host = decodeSegment(authority);
+    const isWeb = /^https?$/i.test(scheme);
+    if (!isWeb && host !== '' && !this.ignoredHosts.has(host)) {
+      segments.unshift(host);
+    }
+    return segments;
+  }
+}
+
+function splitPath(path: string): string[] {
+  return path.split('/').filter((s) => s.length > 0);
+}
+
+/** Percent-decode a segment; a malformed escape leaves the segment as written. */
+function decodeSegment(segment: string): string {
+  try {
+    return decodeURIComponent(segment);
+  } catch {
+    return segment;
   }
 }

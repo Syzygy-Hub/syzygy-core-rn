@@ -4,6 +4,7 @@ import {
   LogEntry,
   SyzygyTimestamp,
   createSyzygyTimestamp,
+  TimeProvider,
 } from 'syzygy-foundation-rn';
 
 interface SpyEntry {
@@ -20,7 +21,7 @@ class SpyDestination implements LogDestination {
     message: string,
     level: LogLevel,
     metadata: Record<string, string>,
-    timestamp?: SyzygyTimestamp,
+    timestamp: SyzygyTimestamp,
     error?: Error,
   ): void {
     this.entries.push({ message, level, metadata, timestamp, error });
@@ -60,15 +61,40 @@ describe('Logger', () => {
     logger.error('e');
     logger.critical('c');
     expect(spy.entries.map((e) => e.level)).toEqual([
-      LogLevel.Debug, LogLevel.Debug, LogLevel.Info,
-      LogLevel.Warning, LogLevel.Error, LogLevel.Critical,
+      LogLevel.Debug,
+      LogLevel.Debug,
+      LogLevel.Info,
+      LogLevel.Warning,
+      LogLevel.Error,
+      LogLevel.Critical,
     ]);
   });
 
-  it('should write to console without throwing', () => {
-    const dest = new ConsoleLogDestination();
-    expect(() => dest.write('test', LogLevel.Info, {})).not.toThrow();
-    expect(() => dest.write('err', LogLevel.Error, { ctx: 'x' })).not.toThrow();
+  it.each([
+    [LogLevel.Debug, 'log', 'DEBUG'],
+    [LogLevel.Warning, 'warn', 'WARNING'],
+    [LogLevel.Critical, 'error', 'CRITICAL'],
+  ] as const)('writes level %s to console.%s', (level, method, name) => {
+    const consoleSpy = jest.spyOn(console, method).mockImplementation(() => {});
+    new ConsoleLogDestination().write('msg', level, { ctx: 'x' }, createSyzygyTimestamp(0));
+    expect(consoleSpy).toHaveBeenCalledWith(`[1970-01-01T00:00:00.000Z] [${name}] msg {"ctx":"x"}`);
+    consoleSpy.mockRestore();
+  });
+
+  it('timestamps every entry from the time provider', () => {
+    const now = createSyzygyTimestamp(5000);
+    const clock: TimeProvider = { now: () => now, since: () => ({ milliseconds: 0 }) as never };
+    const logger = new Logger(clock);
+    const spy = new SpyDestination();
+    logger.addDestination(spy);
+    logger.verbose('v');
+    logger.debug('d');
+    logger.info('i');
+    logger.warning('w');
+    logger.error('e');
+    logger.critical('c');
+    logger.log(LogLevel.Info, 'l');
+    expect(spy.entries.map((e) => e.timestamp)).toEqual(Array(7).fill(now));
   });
 
   // FIX 8 — Foundation log(LogEntry) path tests
@@ -92,10 +118,10 @@ describe('Logger', () => {
     const spy = new SpyDestination();
     logger.addDestination(spy);
     const levels: Array<[FoundationLogLevel, LogLevel]> = [
-      [FoundationLogLevel.Debug,    LogLevel.Debug],
-      [FoundationLogLevel.Info,     LogLevel.Info],
-      [FoundationLogLevel.Warning,  LogLevel.Warning],
-      [FoundationLogLevel.Error,    LogLevel.Error],
+      [FoundationLogLevel.Debug, LogLevel.Debug],
+      [FoundationLogLevel.Info, LogLevel.Info],
+      [FoundationLogLevel.Warning, LogLevel.Warning],
+      [FoundationLogLevel.Error, LogLevel.Error],
       [FoundationLogLevel.Critical, LogLevel.Critical],
     ];
     for (const [foundationLevel, coreLevel] of levels) {
@@ -176,15 +202,18 @@ describe('Logger', () => {
     expect(spy.entries[0].error).toBe(err);
   });
 
-  it('concurrent log calls from multiple async operations complete without error', async () => {
+  it('keeps the call order of logs from concurrent async operations', async () => {
     const logger = new Logger();
     const spy = new SpyDestination();
     logger.addDestination(spy);
-    const ops = Array.from({ length: 10 }, (_, i) =>
-      Promise.resolve().then(() => logger.info(`message ${i}`)),
+    await Promise.all(
+      Array.from({ length: 10 }, (_, i) =>
+        Promise.resolve().then(() => logger.info(`message ${i}`)),
+      ),
     );
-    await expect(Promise.all(ops)).resolves.toBeDefined();
-    expect(spy.entries).toHaveLength(10);
+    expect(spy.entries.map((e) => e.message)).toEqual(
+      Array.from({ length: 10 }, (_, i) => `message ${i}`),
+    );
   });
 
   // New: ConsoleLogDestination with timestamp
@@ -193,9 +222,7 @@ describe('Logger', () => {
     const consoleSpy = jest.spyOn(console, 'log').mockImplementation(() => {});
     const ts = createSyzygyTimestamp(0); // epoch = 1970-01-01T00:00:00.000Z
     dest.write('hello', LogLevel.Info, {}, ts);
-    expect(consoleSpy).toHaveBeenCalledWith(
-      expect.stringContaining('1970-01-01T00:00:00.000Z'),
-    );
+    expect(consoleSpy).toHaveBeenCalledWith(expect.stringContaining('1970-01-01T00:00:00.000Z'));
     consoleSpy.mockRestore();
   });
 
@@ -204,7 +231,7 @@ describe('Logger', () => {
     const dest = new ConsoleLogDestination();
     const consoleSpy = jest.spyOn(console, 'error').mockImplementation(() => {});
     const err = new Error('test error');
-    dest.write('something went wrong', LogLevel.Error, {}, undefined, err);
+    dest.write('something went wrong', LogLevel.Error, {}, createSyzygyTimestamp(0), err);
     expect(consoleSpy).toHaveBeenCalledWith(err);
     consoleSpy.mockRestore();
   });

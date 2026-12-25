@@ -10,3 +10,4 @@ export * from './validation/Validator';
 export * from './configuration/ConfigRegistry';
 export * from './lifecycle/AppLifecycleObserver';
 export * from './scheduling/Scheduler';
+export * from './version';

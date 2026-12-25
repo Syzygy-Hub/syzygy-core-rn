@@ -21,11 +21,8 @@ export interface AppLifecycleObserver {
  * Pass a real `AppState` object from `react-native` at the call site.
  */
 export interface RNAppState {
-  currentState: string;
-  addEventListener(
-    type: 'change',
-    handler: (state: string) => void,
-  ): { remove(): void };
+  currentState: string | null | undefined;
+  addEventListener(type: 'change', handler: (state: string) => void): { remove(): void };
 }
 
 /**
@@ -41,13 +38,20 @@ export interface RNAppState {
  * @example Wiring to React Native AppState:
  * ```typescript
  * import { AppState } from 'react-native';
- * const tracker = AppLifecycleTracker.fromAppState(AppState);
+ * const { tracker, remove } = AppLifecycleTracker.fromAppState(AppState);
  * tracker.addObserver({ onLifecycleChange: (s) => console.log('Lifecycle:', s) });
  * ```
  */
 export class AppLifecycleTracker {
-  private state: AppLifecycleState = AppLifecycleState.Active;
+  private state: AppLifecycleState;
   private observers = new Set<AppLifecycleObserver>();
+
+  /**
+   * @param initialState - The app's real state when known; defaults to Active.
+   */
+  constructor(initialState: AppLifecycleState = AppLifecycleState.Active) {
+    this.state = initialState;
+  }
 
   /** The current lifecycle state. */
   get currentState(): AppLifecycleState {
@@ -90,7 +94,7 @@ export class AppLifecycleTracker {
    * `AppState`. The tracker's initial state is derived from `AppState.currentState`
    * and subsequent changes are forwarded via `AppState.addEventListener('change', ...)`.
    *
-   * Call `.remove()` on the returned subscription token to stop listening.
+   * Call `remove()` on the returned object to stop listening.
    *
    * @param appState - The React Native `AppState` object (import from `react-native`).
    * @returns An object containing the tracker and a remove() function to detach the listener.
@@ -104,16 +108,13 @@ export class AppLifecycleTracker {
    * ```
    */
   static fromAppState(appState: RNAppState): { tracker: AppLifecycleTracker; remove(): void } {
-    const tracker = new AppLifecycleTracker();
-
-    // Seed tracker with the current state
-    const initialState = AppLifecycleTracker.mapRNState(appState.currentState);
-    if (initialState !== AppLifecycleState.Active) {
-      tracker.transition(initialState);
-    }
+    const tracker = new AppLifecycleTracker(AppLifecycleTracker.mapRNState(appState.currentState));
 
     const subscription = appState.addEventListener('change', (nextState: string) => {
-      tracker.transition(AppLifecycleTracker.mapRNState(nextState));
+      const state = AppLifecycleTracker.mapRNState(nextState);
+      if (state !== undefined) {
+        tracker.transition(state);
+      }
     });
 
     return {
@@ -124,13 +125,17 @@ export class AppLifecycleTracker {
     };
   }
 
-  /** Map a React Native AppState string to AppLifecycleState. */
-  private static mapRNState(rnState: string): AppLifecycleState {
+  /** Map a React Native AppState string; undefined if it names no known state. */
+  private static mapRNState(rnState: string | null | undefined): AppLifecycleState | undefined {
     switch (rnState) {
-      case 'active':     return AppLifecycleState.Active;
-      case 'inactive':   return AppLifecycleState.Inactive;
-      case 'background': return AppLifecycleState.Background;
-      default:           return AppLifecycleState.Active;
+      case 'active':
+        return AppLifecycleState.Active;
+      case 'inactive':
+        return AppLifecycleState.Inactive;
+      case 'background':
+        return AppLifecycleState.Background;
+      default:
+        return undefined;
     }
   }
 }

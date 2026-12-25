@@ -8,6 +8,8 @@ import {
   LogLevel,
   LogEntry,
   SyzygyTimestamp,
+  SystemTimeProvider,
+  TimeProvider,
 } from 'syzygy-foundation-rn';
 
 export { LogLevel } from 'syzygy-foundation-rn';
@@ -19,7 +21,7 @@ export interface LogDestination {
     message: string,
     level: LogLevel,
     metadata: Record<string, string>,
-    timestamp?: SyzygyTimestamp,
+    timestamp: SyzygyTimestamp,
     error?: Error,
   ): void;
 }
@@ -39,14 +41,12 @@ export class ConsoleLogDestination implements LogDestination {
     message: string,
     level: LogLevel,
     metadata: Record<string, string>,
-    timestamp?: SyzygyTimestamp,
+    timestamp: SyzygyTimestamp,
     error?: Error,
   ): void {
-    const meta = Object.keys(metadata).length > 0
-      ? ` ${JSON.stringify(metadata)}`
-      : '';
-    const ts = timestamp !== undefined ? `[${new Date(timestamp.millisecondsSinceEpoch).toISOString()}] ` : '';
-    const line = `${ts}[${ConsoleLogDestination.levelNames[level] ?? String(level)}] ${message}${meta}`;
+    const meta = Object.keys(metadata).length > 0 ? ` ${JSON.stringify(metadata)}` : '';
+    const time = new Date(timestamp.millisecondsSinceEpoch).toISOString();
+    const line = `[${time}] [${ConsoleLogDestination.levelNames[level] ?? String(level)}] ${message}${meta}`;
     if (level >= LogLevel.Error) {
       // eslint-disable-next-line no-console
       console.error(line);
@@ -83,6 +83,12 @@ interface DestinationEntry {
  */
 export class Logger implements LoggerProtocol {
   private destinations: DestinationEntry[] = [];
+  private readonly timeProvider: TimeProvider;
+
+  /** @param timeProvider - Source of entry timestamps (default: the system clock). */
+  constructor(timeProvider: TimeProvider = new SystemTimeProvider()) {
+    this.timeProvider = timeProvider;
+  }
 
   /**
    * Add a log destination with an optional minimum level filter.
@@ -98,7 +104,7 @@ export class Logger implements LoggerProtocol {
     level: LogLevel,
     message: string,
     metadata: Record<string, string> = {},
-    timestamp?: SyzygyTimestamp,
+    timestamp: SyzygyTimestamp = this.timeProvider.now(),
     error?: Error,
   ): void {
     for (const entry of this.destinations) {
@@ -125,7 +131,13 @@ export class Logger implements LoggerProtocol {
     metadata: Record<string, string> = {},
   ): void {
     if (typeof entryOrLevel === 'object') {
-      this.dispatch(entryOrLevel.level, entryOrLevel.message, entryOrLevel.metadata, entryOrLevel.timestamp, entryOrLevel.error);
+      this.dispatch(
+        entryOrLevel.level,
+        entryOrLevel.message,
+        entryOrLevel.metadata,
+        entryOrLevel.timestamp,
+        entryOrLevel.error,
+      );
     } else {
       this.dispatch(entryOrLevel, message!, metadata);
     }

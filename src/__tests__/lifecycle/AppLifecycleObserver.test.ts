@@ -1,4 +1,8 @@
-import { AppLifecycleTracker, AppLifecycleState, RNAppState } from '../../lifecycle/AppLifecycleObserver';
+import {
+  AppLifecycleTracker,
+  AppLifecycleState,
+  RNAppState,
+} from '../../lifecycle/AppLifecycleObserver';
 
 describe('AppLifecycleTracker', () => {
   it('should start in Active state', () => {
@@ -68,21 +72,35 @@ describe('AppLifecycleTracker', () => {
     expect(tracker.currentState).toBe(AppLifecycleState.Background);
   });
 
-  it('fromAppState() remove() stops receiving events', () => {
+  it('fromAppState() remove() removes the AppState subscription', () => {
     const removeFn = jest.fn();
-    let capturedHandler: ((state: string) => void) | undefined;
     const mockAppState: RNAppState = {
       currentState: 'active',
-      addEventListener(_type, handler) {
-        capturedHandler = handler;
-        return { remove: removeFn };
-      },
+      addEventListener: () => ({ remove: removeFn }),
     };
     const { remove } = AppLifecycleTracker.fromAppState(mockAppState);
     remove();
     expect(removeFn).toHaveBeenCalledTimes(1);
-    // After remove, any further RN events would still call the internal handler
-    // but we've verified the subscription was torn down
-    expect(capturedHandler).toBeDefined();
+  });
+
+  it.each([null, undefined, 'unknown'])('seeds Active when currentState is %s', (currentState) => {
+    const { tracker } = AppLifecycleTracker.fromAppState({
+      currentState,
+      addEventListener: () => ({ remove: jest.fn() }),
+    });
+    expect(tracker.currentState).toBe(AppLifecycleState.Active);
+  });
+
+  it('ignores unknown change states', () => {
+    let emit: (state: string) => void = () => {};
+    const { tracker } = AppLifecycleTracker.fromAppState({
+      currentState: 'background',
+      addEventListener: (_type, handler) => {
+        emit = handler;
+        return { remove: jest.fn() };
+      },
+    });
+    emit('extension');
+    expect(tracker.currentState).toBe(AppLifecycleState.Background);
   });
 });

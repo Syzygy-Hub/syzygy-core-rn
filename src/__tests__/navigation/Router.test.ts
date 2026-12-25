@@ -50,13 +50,30 @@ describe('Router', () => {
     expect(router.stackDepth).toBe(2);
   });
 
-  // New: replace() when stack is empty
-  it('should return false when replace() is called on an empty stack', () => {
+  it('replace() on an empty stack pushes and returns true', () => {
     const router = new Router();
-    const result = router.replace({ path: '/x', parameters: {} });
-    expect(result).toBe(false);
-    expect(router.stackDepth).toBe(0);
-    expect(router.currentRoute).toBeUndefined();
+    expect(router.replace({ path: '/x', parameters: {} })).toBe(true);
+    expect(router.stackDepth).toBe(1);
+    expect(router.currentRoute?.path).toBe('/x');
+  });
+
+  it('lets a guard read and navigate the router re-entrantly', () => {
+    const router = new Router();
+    const depths: number[] = [];
+    router.addGuard({
+      canNavigate: (to) => {
+        depths.push(router.stackDepth);
+        if (to.path === '/private') {
+          router.push({ path: '/login', parameters: {} });
+          return false;
+        }
+        return true;
+      },
+    });
+    expect(router.push({ path: '/private', parameters: {} })).toBe(false);
+    expect(router.currentRoute?.path).toBe('/login');
+    expect(router.stackDepth).toBe(1);
+    expect(depths).toEqual([0, 0]);
   });
 });
 
@@ -103,12 +120,39 @@ describe('DeepLinkParser', () => {
     expect(route!.parameters).toEqual({ id: '42' });
   });
 
-  // New: scheme URL with host segment (myapp://host/user/42)
-  it('should parse scheme URL with host prefix (myapp://host/user/42)', () => {
-    const parser = new DeepLinkParser();
-    parser.register('/user/:id', (params) => ({ path: '/user', parameters: params }));
-    const route = parser.parse('myapp://host/user/42');
-    expect(route).toBeDefined();
-    expect(route!.parameters).toEqual({ id: '42' });
+  const userParser = (pattern: string, ignoredHosts?: string[]): DeepLinkParser => {
+    const parser = new DeepLinkParser({ ignoredHosts });
+    parser.register(pattern, (params) => ({ path: '/user', parameters: params }));
+    return parser;
+  };
+
+  it.each([
+    ['https://ex.com/user/42?ref=x#a', '42'],
+    ['HTTP://ex.com/user/42', '42'],
+    ['/user/42?ref=x', '42'],
+    ['/user/42/', '42'],
+    ['/user/42?next=myapp://x', '42'],
+    ['/user/a%20b', 'a b'],
+    ['/user/a%2Fb', 'a/b'],
+    ['/user/100%', '100%'],
+    ['myapp://user/42', '42'],
+  ])('parses %s', (url, id) => {
+    expect(userParser('/user/:id').parse(url)?.parameters).toEqual({ id });
+  });
+
+  it.each(['/other', 'myapp://host/user/42', 'https://user/42'])('does not match %s', (url) => {
+    expect(userParser('/user/:id').parse(url)).toBeUndefined();
+  });
+
+  it('treats a custom-scheme authority as the first segment', () => {
+    expect(userParser('/host/user/:id').parse('myapp://host/user/42')?.parameters).toEqual({
+      id: '42',
+    });
+  });
+
+  it('leaves ignored hosts out of the path', () => {
+    const parser = userParser('/user/:id', ['host']);
+    expect(parser.parse('myapp://host/user/42')?.parameters).toEqual({ id: '42' });
+    expect(parser.parse('myapp:///user/7')?.parameters).toEqual({ id: '7' });
   });
 });
