@@ -11,3 +11,4 @@ export * from './configuration/ConfigRegistry';
 export * from './lifecycle/AppLifecycleObserver';
 export * from './scheduling/Scheduler';
 export * from './version';
+export * from './errors/CoreError';

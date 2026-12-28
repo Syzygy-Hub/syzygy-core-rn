@@ -5,6 +5,8 @@
  * with selector-based subscriptions for granular updates.
  */
 
+import { CoreError } from '../errors/CoreError';
+
 /** Pure function that produces the next state given the current state and an action. */
 export type StateReducer<S, A> = (state: S, action: A) => S;
 
@@ -58,7 +60,7 @@ export class StateStore<S, A> {
    */
   dispatch(action: A): void {
     if (this.disposed) {
-      throw new Error('StateStore has been disposed');
+      throw new CoreError('disposed', 'StateStore has been disposed');
     }
     this.currentState = this.reducer(this.currentState, action);
     this.pendingNotifications.push({ state: this.currentState, listeners: [...this.listeners] });
@@ -97,7 +99,7 @@ export class StateStore<S, A> {
    */
   subscribe(listener: StateListener<S>): Unsubscribe {
     if (this.disposed) {
-      throw new Error('StateStore has been disposed');
+      throw new CoreError('disposed', 'StateStore has been disposed');
     }
     this.listeners.add(listener);
     return () => {

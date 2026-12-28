@@ -5,6 +5,8 @@
  * circular dependency detection.
  */
 
+import { CoreError } from '../errors/CoreError';
+
 /** Lifetime strategy for registered dependencies. */
 export enum Lifetime {
   /** One instance, resolved with the container that registered it. */
@@ -91,7 +93,7 @@ export class Container {
     this.assertUsable();
     const found = this.findRegistration(key);
     if (!found) {
-      throw new Error(`No registration found for key: ${key}`);
+      throw new CoreError('not_registered', `No registration found for key: ${key}`);
     }
     const { registration, owner } = found;
     const { lifetime } = registration;
@@ -108,7 +110,7 @@ export class Container {
 
     const target = lifetime === Lifetime.Singleton ? owner : this;
     if (resolutionChain.some((r) => r.registration === registration && r.container === target)) {
-      throw new Error(`Circular dependency detected for key: ${key}`);
+      throw new CoreError('circular_dependency', `Circular dependency detected for key: ${key}`);
     }
 
     let value: unknown;
@@ -153,7 +155,7 @@ export class Container {
 
   private assertUsable(): void {
     if (this.disposed) {
-      throw new Error('Container has been disposed');
+      throw new CoreError('disposed', 'Container has been disposed');
     }
   }
 

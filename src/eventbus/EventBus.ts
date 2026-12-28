@@ -2,6 +2,7 @@
  * Typed event bus with publish/subscribe pattern.
  */
 
+import { CoreError } from '../errors/CoreError';
 import { ConsoleLogDestination, Logger } from '../logging/Logger';
 
 /** Handler callback for a specific event type. */
@@ -127,7 +128,7 @@ export class EventBus {
 
   private assertUsable(): void {
     if (this.disposed) {
-      throw new Error('EventBus has been disposed');
+      throw new CoreError('disposed', 'EventBus has been disposed');
     }
   }
 

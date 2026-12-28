@@ -117,3 +117,19 @@ describe('Validation', () => {
     });
   });
 });
+
+describe('EmailValidator on adversarial input', () => {
+  const n = 100_000;
+  it.each([
+    ['dots then a space', `a@${'.'.repeat(n)} `],
+    ['repeated !@!.', `!@${'!.'.repeat(n)} `],
+    ['many @', '@'.repeat(n)],
+    ['the longest accepted length', `a@${'.'.repeat(251)} `],
+  ])('rejects %s in under one second', (_name, value) => {
+    const started = Date.now();
+    for (const strict of [false, true]) {
+      expect(new EmailValidator(strict).validate(value).isValid).toBe(false);
+    }
+    expect(Date.now() - started).toBeLessThan(1000);
+  });
+});

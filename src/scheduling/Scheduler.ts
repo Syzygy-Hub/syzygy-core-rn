@@ -2,6 +2,8 @@
  * Task scheduling utilities: delayed execution, debouncing, and throttling.
  */
 
+import { SystemTimeProvider, SyzygyTimestamp, TimeProvider } from 'syzygy-foundation-rn';
+
 /** A scheduled task that can be cancelled. */
 export interface CancellableTask {
   /** Cancel the scheduled task. */
@@ -23,16 +25,42 @@ export interface SchedulerProtocol {
 
 /**
  * Default scheduler implementation using setTimeout/clearTimeout.
+ *
+ * Elapsed time is read from the time provider: an action whose timer fires
+ * before the provider says the delay has passed waits for the rest of it.
  */
 export class DefaultScheduler implements SchedulerProtocol {
+  private readonly timeProvider: TimeProvider;
+  private readonly usesSystemClock: boolean;
+
+  /** @param timeProvider - Clock that delays are measured on (default: the system clock). */
+  constructor(timeProvider?: TimeProvider) {
+    this.usesSystemClock = timeProvider === undefined;
+    this.timeProvider = timeProvider ?? new SystemTimeProvider();
+  }
+
   /** Schedule an action using setTimeout. */
   schedule(delayMs: number, action: () => void): CancellableTask {
     let cancelled = false;
-    const id = setTimeout(() => {
-      if (!cancelled) {
-        action();
-      }
-    }, delayMs);
+    let id: ReturnType<typeof setTimeout>;
+    const start: SyzygyTimestamp = this.timeProvider.now();
+    const arm = (waitMs: number): void => {
+      id = setTimeout(() => {
+        if (cancelled) {
+          return;
+        }
+        // setTimeout is trusted for the system clock, which can be changed by the user.
+        const remaining = this.usesSystemClock
+          ? 0
+          : delayMs - this.timeProvider.since(start).milliseconds;
+        if (remaining > 0) {
+          arm(Math.min(remaining, delayMs));
+        } else {
+          action();
+        }
+      }, waitMs);
+    };
+    arm(delayMs);
 
     return {
       cancel(): void {
@@ -102,9 +130,20 @@ export class Throttler {
   private readonly clock: () => number;
   private lastExecution: number | undefined;
 
-  constructor(intervalMs: number, clock: () => number = Date.now) {
+  /**
+   * @param intervalMs - Minimum time between two runs.
+   * @param clock - A function returning milliseconds (default: `Date.now`).
+   */
+  constructor(intervalMs: number, clock?: () => number);
+  /**
+   * @param intervalMs - Minimum time between two runs.
+   * @param timeProvider - A Foundation `TimeProvider` to read the time from.
+   */
+  constructor(intervalMs: number, timeProvider: TimeProvider);
+  constructor(intervalMs: number, clock: (() => number) | TimeProvider = Date.now) {
     this.intervalMs = intervalMs;
-    this.clock = clock;
+    this.clock =
+      typeof clock === 'function' ? clock : (): number => clock.now().millisecondsSinceEpoch;
   }
 
   /**
