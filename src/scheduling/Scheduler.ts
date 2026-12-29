@@ -23,11 +23,16 @@ export interface SchedulerProtocol {
   schedule(delayMs: number, action: () => void): CancellableTask;
 }
 
+/** How often an app-supplied clock is read while an action is waiting. */
+const CLOCK_POLL_MS = 10;
+
 /**
  * Default scheduler implementation using setTimeout/clearTimeout.
  *
- * Elapsed time is read from the time provider: an action whose timer fires
- * before the provider says the delay has passed waits for the rest of it.
+ * With a time provider the delay is measured on that clock: the clock is read
+ * about every 10 ms, so moving it forward runs what is due, and an action never
+ * runs before the clock says the delay has passed. Without one, a single timer
+ * is used.
  */
 export class DefaultScheduler implements SchedulerProtocol {
   private readonly timeProvider: TimeProvider;
@@ -54,13 +59,13 @@ export class DefaultScheduler implements SchedulerProtocol {
           ? 0
           : delayMs - this.timeProvider.since(start).milliseconds;
         if (remaining > 0) {
-          arm(Math.min(remaining, delayMs));
+          arm(Math.min(remaining, CLOCK_POLL_MS));
         } else {
           action();
         }
       }, waitMs);
     };
-    arm(delayMs);
+    arm(this.usesSystemClock ? delayMs : Math.max(0, Math.min(delayMs, CLOCK_POLL_MS)));
 
     return {
       cancel(): void {
@@ -91,9 +96,20 @@ export class Debouncer {
   private scheduler: SchedulerProtocol;
   private pending: CancellableTask | undefined;
 
-  constructor(delayMs: number, scheduler?: SchedulerProtocol) {
+  /**
+   * @param delayMs - The quiet period.
+   * @param scheduler - What runs the delayed action (default: a `DefaultScheduler`).
+   */
+  constructor(delayMs: number, scheduler?: SchedulerProtocol);
+  /**
+   * @param delayMs - The quiet period.
+   * @param timeProvider - A Foundation `TimeProvider` the quiet period is measured on.
+   */
+  constructor(delayMs: number, timeProvider: TimeProvider);
+  constructor(delayMs: number, source?: SchedulerProtocol | TimeProvider) {
     this.delayMs = delayMs;
-    this.scheduler = scheduler ?? new DefaultScheduler();
+    this.scheduler =
+      source !== undefined && 'schedule' in source ? source : new DefaultScheduler(source);
   }
 
   /**

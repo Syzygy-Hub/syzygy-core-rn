@@ -7,11 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-## [3.5.7]
+## [3.5.7] - 2026-12-29
 
 ### Added
 - `CoreError`: errors thrown by Core are now also Foundation `SyzygyError`s (codes `type_mismatch`, `not_registered`, `circular_dependency`, `disposed`). They are still `Error`s with the same messages
-- `DefaultScheduler` accepts a Foundation `TimeProvider`; `Throttler` also accepts one, as an alternative to its clock function
+- `DefaultScheduler` accepts a Foundation `TimeProvider`; `Debouncer` accepts one instead of a scheduler and `Throttler` instead of its clock function. With your own clock, moving it forward runs what is due within about 10 ms
 
 ### Fixed
 - `DeepLinkParser.parse` no longer takes quadratic time on a URL with a line break in its path

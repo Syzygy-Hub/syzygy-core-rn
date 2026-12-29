@@ -143,4 +143,19 @@ describe('Foundation TimeProvider', () => {
     throttler.call(fn);
     expect(fn).toHaveBeenCalledTimes(2);
   });
+
+  it('DefaultScheduler and Debouncer run within 10 ms of the clock moving, long before the delay', () => {
+    const clock = manualClock();
+    const scheduled = jest.fn();
+    const debounced = jest.fn();
+    new DefaultScheduler(clock).schedule(3_600_000, scheduled);
+    new Debouncer(3_600_000, clock).call(debounced);
+    jest.advanceTimersByTime(50);
+    expect(scheduled).not.toHaveBeenCalled();
+    clock.time = 3_600_000;
+    jest.advanceTimersByTime(10);
+    expect(scheduled).toHaveBeenCalledTimes(1);
+    expect(debounced).toHaveBeenCalledTimes(1);
+  });
+
 });
