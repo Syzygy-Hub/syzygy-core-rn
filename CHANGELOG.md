@@ -9,6 +9,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [3.5.7] - 2026-12-29
 
+### Changed
+- Minimum Node.js raised to 22.13.
+
 ### Added
 - `CoreError`: errors thrown by Core are now also Foundation `SyzygyError`s (codes `type_mismatch`, `not_registered`, `circular_dependency`, `disposed`). They are still `Error`s with the same messages
 - `DefaultScheduler` accepts a Foundation `TimeProvider`; `Debouncer` accepts one instead of a scheduler and `Throttler` instead of its clock function. With your own clock, moving it forward runs what is due within about 10 ms

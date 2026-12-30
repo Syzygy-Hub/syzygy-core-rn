@@ -25,7 +25,7 @@ Part of the Syzygy cross-platform mobile ecosystem. See the [ecosystem architect
 
 ## Requirements
 
-- Node.js 20+
+- Node.js 22.13+
 - TypeScript 5.4+
 
 ### Dependencies
