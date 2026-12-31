@@ -122,7 +122,10 @@ export interface DeepLinkParserOptions {
   readonly ignoredHosts?: readonly string[];
 }
 
-const URL_WITH_AUTHORITY = /^([a-z][a-z0-9+.-]*):\/\/([^/]*)(.*)$/i;
+// Nothing follows the authority group, so matching never backtracks (linear time).
+const URL_WITH_AUTHORITY = /^([a-z][a-z0-9+.-]*):\/\/([^/]*)/i;
+// A URL whose path holds one of these is not read as having an authority.
+const LINE_BREAK = /[\n\r\u2028\u2029]/;
 
 /**
  * Deep link URL parser that matches patterns and extracts parameters.
@@ -188,10 +191,11 @@ export class DeepLinkParser {
   private segmentsOf(url: string): string[] {
     const withoutQuery = url.split(/[?#]/, 1)[0];
     const match = URL_WITH_AUTHORITY.exec(withoutQuery);
-    if (!match) {
+    const path = match ? withoutQuery.slice(match[0].length) : '';
+    if (!match || LINE_BREAK.test(path)) {
       return splitPath(withoutQuery).map(decodeSegment);
     }
-    const [, scheme, authority, path] = match;
+    const [, scheme, authority] = match;
     const segments = splitPath(path).map(decodeSegment);
     const host = decodeSegment(authority);
     const isWeb = /^https?$/i.test(scheme);

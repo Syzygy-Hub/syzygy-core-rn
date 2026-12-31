@@ -7,6 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [3.5.7] - 2026-12-31
+
+### Changed
+- Requires Foundation 3.5.7.
+- Minimum Node.js raised to 22.13.
+
+### Added
+- `CoreError`: errors thrown by Core are now also Foundation `SyzygyError`s (codes `type_mismatch`, `not_registered`, `circular_dependency`, `disposed`). They are still `Error`s with the same messages
+- `DefaultScheduler` accepts a Foundation `TimeProvider`; `Debouncer` accepts one instead of a scheduler and `Throttler` instead of its clock function. With your own clock, moving it forward runs what is due within about 10 ms
+
+### Fixed
+- `DeepLinkParser.parse` no longer takes quadratic time on a URL with a line break in its path
+
 ## [3.5.0] - 2026-12-25
 
 ### Added
@@ -94,7 +107,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - App lifecycle tracker with lifecycle-aware scoping
 - Scheduling utilities — debounce, throttle, delayed execution, cancellable timers
 
-[Unreleased]: https://github.com/Syzygy-Hub/syzygy-core-rn/compare/3.5.0...HEAD
+[Unreleased]: https://github.com/Syzygy-Hub/syzygy-core-rn/compare/3.5.7...HEAD
+[3.5.7]: https://github.com/Syzygy-Hub/syzygy-core-rn/compare/3.5.0...3.5.7
 [3.5.0]: https://github.com/Syzygy-Hub/syzygy-core-rn/compare/3.0.0...3.5.0
 [3.0.0]: https://github.com/Syzygy-Hub/syzygy-core-rn/compare/1.2.0...3.0.0
 [1.2.0]: https://github.com/Syzygy-Hub/syzygy-core-rn/compare/1.1.0...1.2.0

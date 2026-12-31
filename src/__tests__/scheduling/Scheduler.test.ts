@@ -1,4 +1,5 @@
 import { DefaultScheduler, Debouncer, Throttler } from '../../scheduling/Scheduler';
+import { createSyzygyTimestamp, SyzygyDuration, TimeProvider } from 'syzygy-foundation-rn';
 
 describe('DefaultScheduler', () => {
   beforeEach(() => jest.useFakeTimers());
@@ -90,4 +91,71 @@ describe('Throttler', () => {
     throttler.call(fn);
     expect(fn).toHaveBeenCalledTimes(2);
   });
+});
+
+describe('Foundation TimeProvider', () => {
+  beforeEach(() => jest.useFakeTimers());
+  afterEach(() => jest.useRealTimers());
+
+  function manualClock(): TimeProvider & { time: number } {
+    return {
+      time: 0,
+      now() {
+        return createSyzygyTimestamp(this.time);
+      },
+      since(timestamp) {
+        return SyzygyDuration.milliseconds(this.time - timestamp.millisecondsSinceEpoch);
+      },
+    };
+  }
+
+  it('DefaultScheduler waits until the provider says the delay has passed', () => {
+    const clock = manualClock();
+    const fn = jest.fn();
+    new DefaultScheduler(clock).schedule(100, fn);
+    clock.time = 40;
+    jest.advanceTimersByTime(100);
+    expect(fn).not.toHaveBeenCalled();
+    clock.time = 100;
+    jest.advanceTimersByTime(60);
+    expect(fn).toHaveBeenCalledTimes(1);
+  });
+
+  it('DefaultScheduler can cancel a task that is waiting for the provider', () => {
+    const fn = jest.fn();
+    const clock = manualClock();
+    const task = new DefaultScheduler(clock).schedule(100, fn);
+    jest.advanceTimersByTime(250);
+    task.cancel();
+    clock.time = 500;
+    jest.advanceTimersByTime(500);
+    expect(fn).not.toHaveBeenCalled();
+  });
+
+  it('Throttler reads the provider', () => {
+    const clock = manualClock();
+    const fn = jest.fn();
+    const throttler = new Throttler(100, clock);
+    throttler.call(fn);
+    clock.time = 99;
+    throttler.call(fn);
+    clock.time = 100;
+    throttler.call(fn);
+    expect(fn).toHaveBeenCalledTimes(2);
+  });
+
+  it('DefaultScheduler and Debouncer run within 10 ms of the clock moving, long before the delay', () => {
+    const clock = manualClock();
+    const scheduled = jest.fn();
+    const debounced = jest.fn();
+    new DefaultScheduler(clock).schedule(3_600_000, scheduled);
+    new Debouncer(3_600_000, clock).call(debounced);
+    jest.advanceTimersByTime(50);
+    expect(scheduled).not.toHaveBeenCalled();
+    clock.time = 3_600_000;
+    jest.advanceTimersByTime(10);
+    expect(scheduled).toHaveBeenCalledTimes(1);
+    expect(debounced).toHaveBeenCalledTimes(1);
+  });
+
 });

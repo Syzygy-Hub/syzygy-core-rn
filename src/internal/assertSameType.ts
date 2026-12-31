@@ -1,3 +1,5 @@
+import { CoreError } from '../errors/CoreError';
+
 function typeName(value: unknown): string {
   if (value === null) {
     return 'null';
@@ -16,6 +18,9 @@ export function assertSameType(label: string, stored: unknown, defaultValue: unk
   const expected = typeName(defaultValue);
   const actual = typeName(stored);
   if (expected !== actual) {
-    throw new Error(`Type mismatch for ${label}: expected ${expected}, got ${actual}`);
+    throw new CoreError(
+      'type_mismatch',
+      `Type mismatch for ${label}: expected ${expected}, got ${actual}`,
+    );
   }
 }

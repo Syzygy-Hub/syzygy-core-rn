@@ -156,3 +156,34 @@ describe('DeepLinkParser', () => {
     expect(parser.parse('myapp:///user/7')?.parameters).toEqual({ id: '7' });
   });
 });
+
+describe('DeepLinkParser on adversarial input', () => {
+  const n = 100_000;
+  const inputs: [string, string][] = [
+    ['a then a line break', `myapp://${'a'.repeat(n)}\n`],
+    ['a slash before the line break', `myapp://${'a'.repeat(n)}/\n`],
+    ['many slashes', `myapp://${'/'.repeat(n)}a\n`],
+    ['many question marks', `myapp://${'?'.repeat(n)}a\n`],
+    ['many hashes', `myapp://${'#'.repeat(n)}a\n`],
+    ['many short segments', `myapp://${'a/'.repeat(n)}\n?#`],
+  ];
+
+  it.each(inputs)('parses %s in under one second', (_name, url) => {
+    const parser = new DeepLinkParser();
+    parser.register('/a', () => ({ path: '/a', parameters: {} }));
+    const started = Date.now();
+    parser.parse(url);
+    expect(Date.now() - started).toBeLessThan(1000);
+  });
+
+  // Results as in 3.5.0.
+  it.each([
+    ['myapp://host\n', '/:a', { a: 'host\n' }],
+    ['myapp://host/x\ny', '/:a/:b/:c', { a: 'myapp:', b: 'host', c: 'x\ny' }],
+    ['myapp://ho\nst/x', '/:a/:b', { a: 'ho\nst', b: 'x' }],
+  ])('reads %j as before', (url, pattern, expected) => {
+    const parser = new DeepLinkParser();
+    parser.register(pattern, (parameters) => ({ path: pattern, parameters }));
+    expect(parser.parse(url)?.parameters).toEqual(expected);
+  });
+});
